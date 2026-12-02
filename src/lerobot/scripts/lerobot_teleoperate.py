@@ -119,6 +119,7 @@ from lerobot.teleoperators import (  # noqa: F401
     reachy2_teleoperator,
     rebot_102_leader,
     so_leader,
+    so100_ps4,  # noqa: F401
     unitree_g1,
 )
 from lerobot.utils.cycle_timer import CycleTimer
@@ -203,6 +204,9 @@ def teleop_loop(
 
                 if robot.name == "unitree_g1":
                     teleop.send_feedback(obs)
+                sync_from_observation = getattr(teleop, "sync_from_observation", None)
+                if callable(sync_from_observation):
+                    sync_from_observation(obs)
 
             with timer.section("teleop"):
                 # Get teleop action

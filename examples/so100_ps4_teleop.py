@@ -16,12 +16,8 @@
 
 """Drive a calibrated SO-100 follower from a PS4 DualShock controller.
 
-The stick position is a speed, not a target. Releasing the sticks holds the arm
-where it is. Square switches between moving the gripper in space and jogging
-each joint. L1 slows every motion down and R1 speeds it up, one step per press.
-Triangle or Ctrl+C stops the loop and turns torque off.
-
-Wrist + overhead cameras open a side-by-side preview at startup and while driving.
+Practice teleop with a side-by-side wrist + overhead preview. For dataset
+recording use ``lerobot-record --teleop.type=so100_ps4`` (see SO100_PS4_SETUP.md).
 
     python examples/so100_ps4_teleop.py --port COM5 --id my_so100_follower
     python examples/so100_ps4_teleop.py --port COM5 --id my_so100_follower --mode joint
@@ -34,115 +30,35 @@ from pathlib import Path
 
 import numpy as np
 import pygame
-import pygame._sdl2.controller as gamepad
 
 from lerobot.cameras.opencv import OpenCVCameraConfig
-from lerobot.motors import MotorNormMode
 from lerobot.robots.so_follower import SO100Follower, SO100FollowerConfig
-from so100_kinematics import ARM_JOINTS, ArmKinematics, rot_z
+from lerobot.teleoperators.so100_ps4.control import BUTTON_TRIANGLE
+from lerobot.teleoperators.so100_ps4.teleop_so100_ps4 import SO100PS4Teleop
+from lerobot.teleoperators.so100_ps4.configuration_so100_ps4 import SO100PS4TeleopConfig
 
-DEADZONE = 0.15
 LOOP_DT = 0.02
-# SDL game-controller axes. These stay on the same physical control when Windows
-# presents a DualShock as an Xbox pad, which raw axis numbers do not.
-AXIS_LEFT_X = 0
-AXIS_LEFT_Y = 1
-AXIS_RIGHT_X = 2
-AXIS_RIGHT_Y = 3
-AXIS_L2 = 4
-AXIS_R2 = 5
-BUTTON_SQUARE = 2
-BUTTON_TRIANGLE = 3
-BUTTON_L1 = 9
-BUTTON_R1 = 10
-BUTTON_DPAD_UP = 11
-BUTTON_DPAD_DOWN = 12
-SPEED_STEP = 0.25
-SPEED_MIN = 0.25
-SPEED_MAX = 3.0
-# Full-stick gripper speed in Cartesian mode, metres per second, and yaw in degrees per second.
-EE_SPEED_M_S = 0.06
-YAW_SPEED_DEG_S = 60.0
-URDF_PATH = Path(__file__).resolve().parent / "phone_to_so100" / "SO101" / "so101_new_calib.urdf"
-# Full-stick speeds at --speed 1. Body joints are degrees per second. Gripper is percent per second.
-SPEEDS = {
-    "shoulder_pan": 35.0,
-    "shoulder_lift": 35.0,
-    "elbow_flex": 35.0,
-    "wrist_flex": 35.0,
-    "wrist_roll": 60.0,
-    "gripper": 40.0,
-}
 PREVIEW_WINDOW = "SO-100 cameras"
 PANEL_W = 640
 PANEL_H = 480
+URDF_PATH = Path(__file__).resolve().parent / "phone_to_so100" / "SO101" / "so101_new_calib.urdf"
+# DirectShow exposure for the overhead Innomaker (more negative = darker). Wrist stays auto/default.
+DEFAULT_OVERHEAD_EXPOSURE = -7
 
 
-def _stick(pad: gamepad.Controller, axis: int) -> float:
-    value = pad.get_axis(axis) / 32767.0
-    if abs(value) < DEADZONE:
-        return 0.0
-    return max(-1.0, min(1.0, value))
+def _dim_overhead_camera(robot: SO100Follower, exposure: int) -> None:
+    """Shorten overhead exposure so a bright desk does not blow out the front view."""
+    import cv2
 
-
-def _trigger(pad: gamepad.Controller, axis: int) -> float:
-    value = pad.get_axis(axis) / 32767.0
-    if value < DEADZONE:
-        return 0.0
-    return max(0.0, min(1.0, value))
-
-
-def _limits(robot: SO100Follower, name: str) -> tuple[float, float]:
-    motor = robot.bus.motors[name]
-    calibration = robot.bus.calibration[name]
-    if motor.norm_mode is MotorNormMode.RANGE_0_100:
-        return 0.0, 100.0
-    midpoint = (calibration.range_min + calibration.range_max) / 2
-    resolution = robot.bus.resolution(motor.model) - 1
-    low = (calibration.range_min - midpoint) * 360 / resolution
-    high = (calibration.range_max - midpoint) * 360 / resolution
-    return low, high
-
-
-def _read_pad(pad: gamepad.Controller) -> dict[str, float]:
-    return {
-        "left_x": _stick(pad, AXIS_LEFT_X),
-        "left_y": -_stick(pad, AXIS_LEFT_Y),
-        "right_x": _stick(pad, AXIS_RIGHT_X),
-        "right_y": -_stick(pad, AXIS_RIGHT_Y),
-        "dpad_y": float(pad.get_button(BUTTON_DPAD_UP)) - float(pad.get_button(BUTTON_DPAD_DOWN)),
-        "gripper": _trigger(pad, AXIS_R2) - _trigger(pad, AXIS_L2),
-    }
-
-
-def _apply_joint_mode(command: dict, rates: dict[str, float], bounds: dict, speed: float) -> None:
-    for name, rate in rates.items():
-        key = f"{name}.pos"
-        low, high = bounds[name]
-        command[key] = min(high, max(low, command[key] + rate * SPEEDS[name] * speed * LOOP_DT))
-
-
-def _apply_cartesian_mode(
-    command: dict,
-    kinematics: ArmKinematics,
-    rates: dict[str, float],
-    bounds: dict,
-    speed: float,
-) -> None:
-    joints = np.array([command[f"{name}.pos"] for name in ARM_JOINTS], dtype=float)
-    target = kinematics.forward(joints)
-    target[:3, 3] = target[:3, 3] + np.array(
-        [rates["left_y"], -rates["left_x"], rates["right_y"]], dtype=float
-    ) * (EE_SPEED_M_S * speed * LOOP_DT)
-    target[:3, :3] = rot_z(rates["right_x"] * YAW_SPEED_DEG_S * speed * LOOP_DT) @ target[:3, :3]
-    solved = kinematics.solve(joints, target)
-    for index, name in enumerate(ARM_JOINTS):
-        low, high = bounds[name]
-        command[f"{name}.pos"] = float(min(high, max(low, solved[index])))
-    low, high = bounds["gripper"]
-    command["gripper.pos"] = min(
-        high, max(low, command["gripper.pos"] + rates["gripper"] * SPEEDS["gripper"] * speed * LOOP_DT)
-    )
+    camera = robot.cameras.get("front")
+    cap = getattr(camera, "videocapture", None) if camera is not None else None
+    if cap is None or not cap.isOpened():
+        return
+    # 0.25 = manual on many DirectShow UVC drivers; AUTO_EXPOSURE often reads back as -1.
+    cap.set(cv2.CAP_PROP_AUTO_EXPOSURE, 0.25)
+    cap.set(cv2.CAP_PROP_EXPOSURE, float(exposure))
+    cap.set(cv2.CAP_PROP_GAIN, 0.0)
+    print(f"Overhead exposure set to {exposure} (lower = darker; --overhead-exposure to tune).")
 
 
 def _peek_cameras(robot: SO100Follower, cache: dict[str, np.ndarray | None]) -> dict[str, np.ndarray | None]:
@@ -155,21 +71,6 @@ def _peek_cameras(robot: SO100Follower, cache: dict[str, np.ndarray | None]) -> 
             # Keep the last good frame so a slow cam does not stop teleop.
             pass
     return frames
-
-
-def _print_controls(mode: str, speed: float) -> None:
-    print(f"Mode: {mode}    speed scale: {speed}")
-    if mode == "cartesian":
-        print("Left stick   slide the gripper across the table")
-        print("Right stick  up/down raises it, left/right twists it")
-    else:
-        print("Left stick   pan / lift")
-        print("Right stick  wrist roll / elbow")
-        print("D-pad        wrist flex")
-    print("L2 / R2      gripper close / open")
-    print("L1 / R1      slower / faster")
-    print("Square       switch between gripper and joint control")
-    print("Triangle or Ctrl+C quits")
 
 
 def _resize_rgb(frame: np.ndarray, width: int, height: int) -> np.ndarray:
@@ -250,27 +151,21 @@ def main() -> None:
         help="OpenCV index of the overhead / front camera.",
     )
     parser.add_argument("--no-camera", action="store_true", help="Drive without camera previews.")
+    parser.add_argument(
+        "--overhead-exposure",
+        type=int,
+        default=DEFAULT_OVERHEAD_EXPOSURE,
+        help="DirectShow CAP_PROP_EXPOSURE for the overhead cam (default -7; try -6 brighter, -8 darker).",
+    )
+    parser.add_argument(
+        "--urdf-path",
+        type=Path,
+        default=URDF_PATH,
+        help="Path to so101_new_calib.urdf (cartesian mode).",
+    )
     args = parser.parse_args()
     if args.speed <= 0:
         raise SystemExit("--speed must be greater than 0.")
-
-    pygame.init()
-    pygame.font.init()
-    font = pygame.font.SysFont("consolas", 22)
-    gamepad.init()
-    if gamepad.get_count() == 0:
-        raise SystemExit(
-            "No controller found. Plug the PS4 controller in over USB and close Steam if it has captured it."
-        )
-
-    pad = gamepad.Controller(0)
-    print(f"Controller: {pad.name}")
-    kinematics = None
-    if args.mode == "cartesian":
-        if not URDF_PATH.is_file():
-            raise SystemExit(f"Arm model not found at {URDF_PATH}. Start with --mode joint instead.")
-        kinematics = ArmKinematics(URDF_PATH)
-    _print_controls(args.mode, args.speed)
 
     cameras = {}
     if not args.no_camera:
@@ -293,90 +188,71 @@ def main() -> None:
         print(f"Wrist camera: OpenCV index {args.wrist_camera}")
         print(f"Overhead camera: OpenCV index {args.overhead_camera}")
 
+    teleop = SO100PS4Teleop(
+        SO100PS4TeleopConfig(
+            id="ps4",
+            mode=args.mode,
+            speed=args.speed,
+            urdf_path=str(args.urdf_path) if args.urdf_path else None,
+            dt=LOOP_DT,
+        )
+    )
     robot = SO100Follower(SO100FollowerConfig(port=args.port, id=args.id, cameras=cameras))
-    robot.connect(calibrate=False)
+    pygame.font.init()
+    font = pygame.font.SysFont("consolas", 22)
     preview_screen = None
     try:
+        teleop.connect()
+        try:
+            robot.connect(calibrate=False)
+        except ConnectionError as exc:
+            # Common after a crashed run left a cam/COM handle open, or both cams
+            # share a USB hub that cannot sustain 640x480 MJPG for two devices.
+            raise SystemExit(
+                f"{exc}\n"
+                "Tip: quit other Python/teleop processes, unplug/replug the cameras, "
+                "prefer separate USB controllers, then retry. "
+                "Or pass --no-camera to drive without previews."
+            ) from exc
+
         with robot.bus.torque_disabled():
             for motor in robot.bus.motors:
                 robot.bus.write("Acceleration", motor, 30)
                 robot.bus.write("Maximum_Acceleration", motor, 30)
 
-        joint_obs = robot.bus.sync_read("Present_Position", num_retry=robot.config.num_read_retries)
-        command = {f"{name}.pos": value for name, value in joint_obs.items()}
-        bounds = {name: _limits(robot, name) for name in robot.bus.motors}
-        speed = args.speed
-        mode = args.mode
-        l1_was_down = False
-        r1_was_down = False
-        square_was_down = False
         camera_cache: dict[str, np.ndarray | None] = {"wrist": None, "front": None}
-
         if cameras:
+            _dim_overhead_camera(robot, args.overhead_exposure)
             print("Showing wrist + overhead previews. Close the window or press Triangle to quit.")
-            time.sleep(0.5)  # let auto-exposure and the read threads settle
+            time.sleep(0.5)  # let exposure and the read threads settle
             camera_cache = _peek_cameras(robot, camera_cache)
-            preview_screen = _show_cameras(camera_cache, mode, speed, preview_screen, font)
+            preview_screen = _show_cameras(
+                camera_cache, teleop._mode, teleop._speed, preview_screen, font
+            )
 
         while True:
             for event in pygame.event.get():
                 if event.type == pygame.QUIT:
                     print("Preview closed, stopping.")
                     return
-            if pad.get_button(BUTTON_TRIANGLE):
+            if teleop._pad is not None and teleop._pad.get_button(BUTTON_TRIANGLE):
                 print("Triangle pressed, stopping.")
                 break
 
-            l1_down = bool(pad.get_button(BUTTON_L1))
-            r1_down = bool(pad.get_button(BUTTON_R1))
-            square_down = bool(pad.get_button(BUTTON_SQUARE))
-            if l1_down and not l1_was_down:
-                speed = max(SPEED_MIN, round(speed - SPEED_STEP, 2))
-                print(f"Speed scale: {speed}")
-            if r1_down and not r1_was_down:
-                speed = min(SPEED_MAX, round(speed + SPEED_STEP, 2))
-                print(f"Speed scale: {speed}")
-            if square_down and not square_was_down:
-                if mode == "cartesian":
-                    mode = "joint"
-                    _print_controls(mode, speed)
-                elif not URDF_PATH.is_file():
-                    print(f"Cannot switch: arm model not found at {URDF_PATH}")
-                else:
-                    if kinematics is None:
-                        kinematics = ArmKinematics(URDF_PATH)
-                    mode = "cartesian"
-                    _print_controls(mode, speed)
-            l1_was_down = l1_down
-            r1_was_down = r1_down
-            square_was_down = square_down
+            obs = robot.get_observation()
+            teleop.sync_from_observation(obs)
+            action = teleop.get_action()
+            robot.send_action(action)
 
-            rates = _read_pad(pad)
-            if mode == "cartesian":
-                _apply_cartesian_mode(command, kinematics, rates, bounds, speed)
-            else:
-                _apply_joint_mode(
-                    command,
-                    {
-                        "shoulder_pan": rates["left_x"],
-                        "shoulder_lift": rates["left_y"],
-                        "elbow_flex": rates["right_y"],
-                        "wrist_flex": rates["dpad_y"],
-                        "wrist_roll": rates["right_x"],
-                        "gripper": rates["gripper"],
-                    },
-                    bounds,
-                    speed,
-                )
-
-            robot.send_action(command)
             if cameras:
                 camera_cache = _peek_cameras(robot, camera_cache)
-                preview_screen = _show_cameras(camera_cache, mode, speed, preview_screen, font)
+                preview_screen = _show_cameras(
+                    camera_cache, teleop._mode, teleop._speed, preview_screen, font
+                )
             time.sleep(LOOP_DT)
     finally:
         robot.disconnect()
-        pygame.quit()
+        teleop.disconnect()
 
 
 if __name__ == "__main__":
