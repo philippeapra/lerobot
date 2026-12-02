@@ -152,6 +152,7 @@ from lerobot.teleoperators import (  # noqa: F401
     reachy2_teleoperator,
     rebot_102_leader,
     so_leader,
+    so100_ps4,  # noqa: F401
     unitree_g1,
 )
 from lerobot.teleoperators.keyboard import KeyboardTeleop
@@ -321,9 +322,13 @@ def record_loop(
         with timer.section("teleop"):
             # Get action from teleop
             if isinstance(teleop, Teleoperator):
-                act = teleop.get_action()
                 if robot.name == "unitree_g1":
                     teleop.send_feedback(obs)
+                sync_from_observation = getattr(teleop, "sync_from_observation", None)
+                if callable(sync_from_observation):
+                    sync_from_observation(obs)
+
+                act = teleop.get_action()
 
                 # Applies a pipeline to the raw teleop action, default is IdentityProcessor
                 act_processed_teleop = teleop_action_processor((act, obs))

@@ -212,11 +212,16 @@ class SOFollower(Robot):
         self.bus.sync_write("Goal_Position", goal_pos)
         return {f"{motor}.pos": val for motor, val in goal_pos.items()}
 
-    @check_if_not_connected
     def disconnect(self):
+        """Release the motor bus and cameras.
+
+        Safe after a partial ``connect()`` failure (e.g. bus open but a camera
+        failed): always frees COM/USB handles so the next run is not blocked.
+        """
         self.bus.disconnect(self.config.disable_torque_on_disconnect)
         for cam in self.cameras.values():
-            cam.disconnect()
+            if cam.is_connected:
+                cam.disconnect()
 
         logger.info(f"{self} disconnected.")
 
