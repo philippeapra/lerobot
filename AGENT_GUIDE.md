@@ -160,7 +160,7 @@ lerobot-train \
   --policy.repo_id=${HF_USER}/act_my_task
 ```
 
-**π₀.₅ LoRA on `dongyoonkim/so101-pi05-base` (SO-100/SO-101):** do **not** use stock `lerobot-train` with that checkpoint — it needs the VLASH stack. Full pinned recipe (setup, v3→v2 convert, camera rename, `lora.yaml`, resume, Hub persist notes): [`examples/so100_pi05_lora/README.md`](./examples/so100_pi05_lora/README.md).
+**π₀.₅ LoRA on `dongyoonkim/so101-pi05-base` (SO-100/SO-101):** do **not** use stock `lerobot-train` with that checkpoint — it needs the VLASH stack. Full pinned recipe (setup, `lora.yaml`, resume, Hub persist notes): [`examples/so100_pi05_lora/README.md`](./examples/so100_pi05_lora/README.md). **Converted training dataset (v2.1 + pi05 camera slots, private):** [`philippeapra/so100_cube_bowl_v2_pi05_slots`](https://huggingface.co/datasets/philippeapra/so100_cube_bowl_v2_pi05_slots) — download that directly; do not re-convert unless `REBUILD_FROM_V3=1`.
 
 **4.10 Run the policy on the robot** — a quick check that the trained policy works. Nothing is recorded.
 

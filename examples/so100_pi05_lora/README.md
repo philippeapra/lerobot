@@ -88,10 +88,23 @@ bash scripts/run_train.sh /workspace/lora.yaml
 # logs: follow with  tail -f /workspace/train.log  if you redirect there
 ```
 
-Dataset used in the first run:
+### Dataset (use the converted Hub copy)
 
-- Hub: `philippeapra/so100_cube_bowl_20261126_232602` (v3.0, 70 eps, fps 20)
-- Cameras renamed: `front` → `base_0_rgb`, `wrist` → `left_wrist_0_rgb`
+**Preferred for new pods / resume** — already v2.1 + pi05 camera slots (no convert/rename):
+
+- [`philippeapra/so100_cube_bowl_v2_pi05_slots`](https://huggingface.co/datasets/philippeapra/so100_cube_bowl_v2_pi05_slots) (**private**)
+- Download:
+  ```bash
+  hf download philippeapra/so100_cube_bowl_v2_pi05_slots \
+    --repo-type dataset \
+    --local-dir /workspace/datasets/so100_cube_bowl_v2
+  ```
+- Point `lora.yaml` `dataset.root` at that directory (`repo_id` can stay `so100_cube_bowl`).
+
+**Source / rebuild from scratch** (only if you need to re-convert):
+
+- Hub v3: `philippeapra/so100_cube_bowl_20261126_232602` (70 eps, fps 20)
+- Then `bash scripts/prep_dataset.sh` (`front` → `base_0_rgb`, `wrist` → `left_wrist_0_rgb`)
 - `policy.empty_cameras: 1` (3 slots − 2 real cams)
 
 ---

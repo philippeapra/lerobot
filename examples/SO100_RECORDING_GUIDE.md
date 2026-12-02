@@ -156,3 +156,6 @@ If a demo was bad: press **←** during that recording (before →) to discard a
 After the dataset is on the Hub, use the pinned VLASH recipe (not stock `lerobot-train` with `dongyoonkim/so101-pi05-base`):
 
 → [`so100_pi05_lora/README.md`](./so100_pi05_lora/README.md)
+
+Converted training copy (v2.1 + `base_0_rgb` / `left_wrist_0_rgb`, private):  
+[`philippeapra/so100_cube_bowl_v2_pi05_slots`](https://huggingface.co/datasets/philippeapra/so100_cube_bowl_v2_pi05_slots)
