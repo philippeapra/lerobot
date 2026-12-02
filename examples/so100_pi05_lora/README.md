@@ -117,7 +117,8 @@ bash scripts/run_train.sh /workspace/lora.yaml
 | Batch × accum | 2 × 5 → effective 10 |
 | dtype | bfloat16 |
 | LoRA | peft r=16 α=16 |
-| Hub push | **off** — checkpoints stay on disk |
+| Hub push during train | **off** — saves stay on disk until uploaded |
+| Uploaded checkpoints | [`philippeapra/pi05_so100_cube_bowl_lora`](https://huggingface.co/philippeapra/pi05_so100_cube_bowl_lora) (**private**; `checkpoints/002000`… as training progresses) |
 | Expected wall clock (A40) | ~3.4–3.6 s/step → ~19–20 h for full 20k |
 | Reference loss | their LoRA notes: ~0.10 → ~0.007 over 20k |
 
@@ -131,8 +132,14 @@ convergence. Prefer evaluating mid-checkpoints (8k–12k) if cost-capped.
 RunPod host-local “persistent” disks often die with **terminate**. Before
 killing the machine:
 
-1. Upload checkpoints, e.g.
-   `hf upload philippeapra/pi05_so100_cube_bowl_lora /workspace/checkpoints/so100_cube_bowl_lora --repo-type model`
+1. Upload checkpoints to the existing private model repo
+   [`philippeapra/pi05_so100_cube_bowl_lora`](https://huggingface.co/philippeapra/pi05_so100_cube_bowl_lora)
+   (already seeded with 002000–008000 from the first A40 run; re-upload new step dirs as they appear):
+   ```bash
+   hf upload-large-folder philippeapra/pi05_so100_cube_bowl_lora \
+     /workspace/checkpoints/so100_cube_bowl_lora \
+     --repo-type model --private
+   ```
 2. Optionally upload the converted v2 dataset so you can skip convert next time
 3. This git recipe rebuilds the env; it does **not** replace saved weights
 
