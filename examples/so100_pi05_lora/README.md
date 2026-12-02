@@ -161,6 +161,16 @@ if the directory already exists and `resume` is false).
 
 ---
 
+## Eval on the real SO-100
+
+After checkpoints are on the Hub, score them on the arm (success rate), don’t trust loss alone.
+
+→ **[`EVAL.md`](./EVAL.md)** — dry run, camera keys, `normalize_buffers.pt`, adapter `policy.path`, live protocol, checkpoint sweep.
+
+Inference assumes **Linux + CUDA + VLASH patches**; your recording laptop (Windows) is not the eval host from the upstream guide.
+
+---
+
 ## Known footguns
 
 1. **Stock LeRobot cannot load this base** — use VLASH + patches.
