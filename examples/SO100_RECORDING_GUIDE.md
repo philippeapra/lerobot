@@ -148,3 +148,11 @@ Notes for this recipe:
 6. After a few good demos, press **`q`** to stop and (optionally) upload.
 
 If a demo was bad: press **←** during that recording (before →) to discard and retry the same episode number.
+
+---
+
+## Next: π₀.₅ LoRA finetune
+
+After the dataset is on the Hub, use the pinned VLASH recipe (not stock `lerobot-train` with `dongyoonkim/so101-pi05-base`):
+
+→ [`so100_pi05_lora/README.md`](./so100_pi05_lora/README.md)
